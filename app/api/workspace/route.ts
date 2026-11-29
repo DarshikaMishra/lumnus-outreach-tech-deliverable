@@ -1,3 +1,4 @@
+import consultants from "../../../config/consultants.json";
 import { z } from "zod";
 import { db } from "../../../lib/db";
 import { intakeSchema, normalize, resultSchema } from "../../../lib/schema";
@@ -16,6 +17,7 @@ const requestSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("prompt"), runId: id }),
   z.object({ action: z.literal("import"), runId: id, payload: resultSchema }),
   z.object({ action: z.literal("opportunity"), id, revision: z.number().int().min(0), command: z.unknown() }),
+  z.object({ action: z.literal("assign"), ids: z.array(id).min(1).max(1000), owner: z.string().refine((name) => name === "" || consultants.includes(name), "Choose a consultant from the roster.") }),
   z.object({ action: z.literal("recommend"), companyId: id, resultsId: id, team: z.string().max(500).nullable() }),
 ]);
 
@@ -60,6 +62,16 @@ export async function POST(request: Request) {
         break;
       }
       case "opportunity": await updateOpportunity(command.id, command.revision, command.command); break;
+      case "assign": {
+        const ids = [...new Set(command.ids)];
+        await db.$transaction(async (tx) => {
+          const updated = await tx.opportunity.updateMany({
+            where: { id: { in: ids } }, data: { owner: command.owner },
+          });
+          if (updated.count !== ids.length) throw new WorkspaceError("Some selected opportunities are unavailable. Refresh and try again.");
+        });
+        break;
+      }
       case "recommend": {
         const teamKey = command.team ? normalize(command.team) : null;
         const run = await db.researchRun.findFirst({ where: { id: command.resultsId, companyId: command.companyId } });

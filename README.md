@@ -47,7 +47,13 @@ Each teammate uses their own Clay API key. You can use a separate Clay workspace
 
 If **Submit to Clay** is missing, check that all three settings are filled in and restart the app. If your Clay workspace lacks Workflow or routine access, use manual import.
 
-## 3. Make changes
+## 3. Assign outreach
+
+Open **Tracker** and use **Assigned to** to give an opportunity to a consultant. To assign multiple opportunities, select their rows and choose **Assign selected**. Use **Unassigned** to find open work or **My work** to filter by a selected consultant.
+
+The prototype uses three demo consultants from [config/consultants.json](config/consultants.json). The selector is a filter. There is no sign-in, and assignments are saved in the local database for that copy of the app.
+
+## 4. Make changes
 
 Create a branch for each change and open a pull request when it’s ready. This is an early prototype, so keep experiments small and test the part you changed.
 
