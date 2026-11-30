@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { assembleClayFields } from "./clay-fields";
 import { db } from "./db";
 import { researchInputSchema, resultSchema } from "./schema";
 import { researchPrompt } from "./prompt";
@@ -22,7 +23,7 @@ export async function submitClay(companyId: string, replaces: string | null, app
   let message = "Clay did not confirm submission. Check Clay’s Runs before starting another run, which may consume credits again.";
   try {
     const response = await clayFetch("/" + process.env.CLAY_ROUTINE_ID + "/run", {
-      items: [{ id: run.id, inputs: { prompt: researchPrompt(researchInputSchema.parse(run.input)) } }],
+      items: [{ id: run.id, inputs: { prompt: researchPrompt(researchInputSchema.parse(run.input), process.env.CLAY_OUTPUT_FORMAT === "structured") } }],
     });
     if (response.status !== 202) {
       message = `Clay rejected or could not confirm submission (HTTP ${response.status}). Check Clay’s Runs before retrying.`;
@@ -56,14 +57,15 @@ export async function pollClay(id: string) {
   }
   if (envelope.data.status === "in_progress") return;
   const item = envelope.data.data?.find((x) => x.id === id);
-  const output = z.object({
-    research_result: z.unknown().optional(),
-    structuredOutputs: z.object({ research_result: z.unknown() }).optional(),
-  }).safeParse(item?.result);
-  const decoded = decodeClayResult(output.success
-    ? output.data.structuredOutputs?.research_result ?? output.data.research_result
-    : undefined);
-  const needsClarification = z.strictObject({ needs_clarification: z.literal(true) }).safeParse(decoded.value).success;
+  const output = z.record(z.string(), z.unknown()).safeParse(item?.result);
+  const nested = z.record(z.string(), z.unknown()).safeParse(output.data?.structuredOutputs);
+  const fields = nested.data ?? output.data ?? {};
+  const hasStructuredFields = "outcome" in fields;
+  const decoded = hasStructuredFields
+    ? { value: fields.outcome === "complete" ? assembleClayFields(fields) : undefined, repaired: false }
+    : decodeClayResult(fields.research_result ?? output.data?.research_result);
+  const needsClarification = fields.outcome === "needs_clarification" ||
+    z.strictObject({ needs_clarification: z.literal(true) }).safeParse(decoded.value).success;
   if (item?.status === "complete" && needsClarification) {
     await db.researchRun.updateMany({ where: { id, status: "Processing" }, data: {
       status: "Needs clarification", error: "Clay found more than one possible company. Add an industry or headquarters location and try again.",
@@ -73,7 +75,12 @@ export async function pollClay(id: string) {
   const result = resultSchema.safeParse(decoded.value);
   if (item?.status !== "complete" || !result.success) {
     await db.researchRun.updateMany({ where: { id, status: "Processing" }, data: {
-      status: "Failed", error: "Clay did not produce a valid research_result. Check the function output or import corrected JSON in a new manual run.",
+      status: "Failed",
+      error: item?.status === "complete" && fields.outcome === "insufficient_evidence"
+        ? "Clay could not find enough reliable public evidence. Add a company identifier or use manual import."
+        : item?.status === "complete" && fields.outcome === "complete" && !result.success
+          ? "Clay returned incomplete or invalid fields: " + result.error.issues.slice(0, 4).map((issue) => issue.path.join(".")).join(", ") + "."
+          : "Clay did not produce a valid report. Check the workflow output or use manual import.",
     } });
     return;
   }

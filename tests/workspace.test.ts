@@ -109,3 +109,51 @@ test("assignments balance by company and backfill preserves manual assignments",
   assert.deepEqual(await assignExistingCompanies(), { companies: 0, drafts: 0 });
   assert.equal((await db.opportunity.findUniqueOrThrow({ where: { id: rows[0].id } })).owner, "Consultant 3");
 });
+
+test("Clay polling assembles typed fields and preserves punctuation in the email", async (t) => {
+  const { clayOutputFields } = await import("../lib/clay-fields");
+  const { pollClay } = await import("../lib/clay");
+  const { saveCompany, startRun } = await workspace;
+  const { db } = await database;
+  const input = intakeSchema.parse({ name: "Structured fixture" });
+  const { id } = await saveCompany(input);
+  const run = await startRun(id, "Clay API", null);
+  const remoteId = "run_structured_fixture";
+  await db.researchRun.update({ where: { id: run.id }, data: { status: "Processing", remoteId } });
+
+  const expected = fixture();
+  const fields: Record<string, string | number> = { outcome: "complete" };
+  for (const o of expected.opportunities) {
+    o.draft.body = 'Could we discuss a pilot? Here is the scope: { one category }.\nThanks!';
+    const e = o.evidence[0];
+    const values = {
+      name: o.team, basis: o.teamBasis, project: o.project, pilot: o.pilot, url: e.url, fact: e.fact,
+      retrieval: e.retrieval, excerpt: e.excerpt, hypothesis: o.hypothesis, verify: o.verificationNotes,
+      benefit: o.benefit, access: o.access, recipient: o.recipientRole,
+      evidence_score: o.scores.evidence.score, evidence_reason: o.scores.evidence.reason,
+      feasibility_score: o.scores.feasibility.score, feasibility_reason: o.scores.feasibility.reason,
+      value_score: o.scores.value.score, value_reason: o.scores.value.reason,
+      rank_reason: o.rankReason, subject: o.draft.subject, email: o.draft.body,
+    };
+    for (const [key, value] of Object.entries(values)) fields[`team_${o.rank}_${key}`] = value;
+  }
+  assert.deepEqual(Object.keys(fields).sort(), Object.keys(clayOutputFields).sort());
+  assert.ok(researchPrompt(input, true).includes("Fill the configured output fields directly"));
+  assert.ok(!researchPrompt(input, true).includes("JSON Schema:"));
+
+  const priorKey = process.env.CLAY_PUBLIC_API_KEY;
+  process.env.CLAY_PUBLIC_API_KEY = "test-only";
+  t.after(() => {
+    if (priorKey === undefined) delete process.env.CLAY_PUBLIC_API_KEY;
+    else process.env.CLAY_PUBLIC_API_KEY = priorKey;
+  });
+  t.mock.method(globalThis, "fetch", async () => Response.json({
+    routine_run_id: remoteId,
+    status: "complete",
+    data: [{ id: run.id, status: "complete", result: { structuredOutputs: fields } }],
+  }));
+  await pollClay(run.id);
+  const saved = await db.researchRun.findUniqueOrThrow({ where: { id: run.id } });
+  assert.equal(saved.status, "Complete");
+  assert.deepEqual(saved.result, expected);
+});
