@@ -13,6 +13,9 @@ export const intakeSchema = z.object({
   permission: z.boolean().default(false),
   owner: optional,
 });
+export const identityHintSchema = z.string().trim().max(250).default("");
+export const researchInputSchema = intakeSchema.extend({ identityHint: identityHintSchema });
+
 const evidence = z.strictObject({
   url: publicUrl,
   fact: line.describe("Specific factual claim supported by the page"),

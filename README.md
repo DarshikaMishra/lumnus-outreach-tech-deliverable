@@ -49,7 +49,7 @@ If **Submit to Clay** is missing, check that all three settings are filled in an
 
 ## 3. Assign outreach
 
-Open **Tracker** and use **Assigned to** to give an opportunity to a consultant. To assign multiple opportunities, select their rows and choose **Assign selected**. Use **Unassigned** to find open work or **My work** to filter by a selected consultant.
+New company drafts are assigned together to the consultant with the fewest active companies. Open **Tracker** and use **Assigned to** to give an opportunity to a consultant. To assign multiple opportunities, select their rows and choose **Assign selected**. Use **Unassigned** to find open work or **My work** to filter by a selected consultant.
 
 The prototype uses three demo consultants from [config/consultants.json](config/consultants.json). The selector is a filter. There is no sign-in, and assignments are saved in the local database for that copy of the app.
 

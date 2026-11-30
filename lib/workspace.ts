@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import consultants from "../config/consultants.json";
 import { z } from "zod";
 import { Prisma } from "../generated/prisma/client";
 import { db } from "./db";
@@ -31,7 +32,38 @@ export async function saveCompany(input: Intake) {
   }
 }
 
-export async function startRun(companyId: string, source: "Clay API" | "Manual import", replaceRunId: string | null) {
+async function leastBusyConsultant(tx: Prisma.TransactionClient) {
+  const loads = await tx.opportunity.groupBy({
+    by: ["owner", "companyId"],
+    where: { owner: { in: consultants }, status: { not: "Closed" } },
+  });
+  const counts = new Map<string, number>();
+  for (const { owner } of loads) counts.set(owner, (counts.get(owner) ?? 0) + 1);
+  return [...consultants].sort((a, b) => (counts.get(a) ?? 0) - (counts.get(b) ?? 0))[0] ?? "";
+}
+
+export async function assignExistingCompanies() {
+  return db.$transaction(async (tx) => {
+    const companies = await tx.company.findMany({
+      where: { owner: "", opportunities: { some: { status: { not: "Closed" } }, none: { owner: { not: "" } } } },
+      orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+      select: { id: true },
+    });
+    let drafts = 0;
+    for (const { id } of companies) {
+      const owner = await leastBusyConsultant(tx);
+      if (!owner) break;
+      const { count } = await tx.opportunity.updateMany({
+        where: { companyId: id, owner: "", status: { not: "Closed" } }, data: { owner },
+      });
+      await tx.company.update({ where: { id }, data: { owner } });
+      drafts += count;
+    }
+    return { companies: companies.length, drafts };
+  });
+}
+
+export async function startRun(companyId: string, source: "Clay API" | "Manual import", replaceRunId: string | null, identityHint = "") {
   return db.$transaction(async (tx) => {
     const company = await tx.company.findUniqueOrThrow({ where: { id: companyId } });
     if (company.latestRunId !== replaceRunId) throw new WorkspaceError("Research changed. Reload the workspace and try again.");
@@ -44,7 +76,7 @@ export async function startRun(companyId: string, source: "Clay API" | "Manual i
       data: {
         id: randomUUID(), companyId, source,
         status: source === "Clay API" ? "Submitting" : "Awaiting import",
-        input: { name, website, contact, role, connection: permission ? connection : "", permission, owner },
+        input: { name, website, contact, role, identityHint, connection: permission ? connection : "", permission, owner },
       },
     });
     await tx.company.update({ where: { id: companyId }, data: { latestRunId: run.id } });
@@ -61,6 +93,8 @@ export async function acceptResult(runId: string, payload: unknown, note: string
     if (!["Processing", "Awaiting import"].includes(run.status)) throw new WorkspaceError("This run cannot accept results.");
     await tx.researchRun.update({ where: { id: runId }, data: { status: "Complete", result, error: note } });
     const prior = await tx.opportunity.findMany({ where: { companyId: run.companyId } });
+    const owner = run.company.owner || prior.find((row) => row.owner)?.owner ||
+      (prior.length === 0 ? await leastBusyConsultant(tx) : "");
     for (const details of result.opportunities) {
       const teamKey = normalize(details.team);
       const existing = prior.find((row) => row.teamKey === teamKey);
@@ -68,14 +102,14 @@ export async function acceptResult(runId: string, payload: unknown, note: string
       if (!existing) {
         await tx.opportunity.create({ data: {
           companyId: run.companyId, teamKey, details, source: run.source, ...draft,
-          originalSubject: draft.subject, originalBody: draft.body, owner: run.company.owner,
+          originalSubject: draft.subject, originalBody: draft.body, owner,
           contact: run.company.contact, role: run.company.role || details.recipientRole,
         } });
       }
     }
     const firstTeam = result.opportunities.some((o) => normalize(o.team) === run.company.firstTeam)
       ? run.company.firstTeam : null;
-    await tx.company.update({ where: { id: run.companyId }, data: { resultsRunId: runId, firstTeam } });
+    await tx.company.update({ where: { id: run.companyId }, data: { resultsRunId: runId, firstTeam, owner } });
     return "accepted";
   });
 }

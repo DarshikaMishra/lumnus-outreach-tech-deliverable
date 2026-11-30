@@ -160,7 +160,7 @@ export default function Workspace() {
             setNotice={setNotice} setError={setError} openDraft={setEditing} />
         </div> : <div className="panel empty">
           <div className="empty-icon" aria-hidden="true">▤</div><h2>Add your first company</h2>
-          <p>Start with a company name. You can add a website, a contact, or a warm connection if you have one.</p>
+          <p>Start with a company name. You can add a contact or a warm connection if you have one.</p>
           <button className="primary" onClick={() => setAdding(true)}>＋ New company</button>
         </div>)}
         {data && view === "Tracker" && <AssignmentTracker rows={tracker} act={act} busy={busy} notify={setNotice}
@@ -183,19 +183,21 @@ function Intake({ busy, cancel, onSave }: {
     e.preventDefault();
     const form = new FormData(e.currentTarget);
     const input = Object.fromEntries(form);
-    const website = String(input.website ?? "").trim();
-    void onSave({ ...input, website: website && !/^https?:/i.test(website) ? "https://" + website : website, permission: form.has("permission") });
+    void onSave({ ...input, permission: form.has("permission") });
   }
   return <form className="panel intake" onSubmit={submit}>
-    <h2>New company</h2><p className="muted">A company name is enough to get started.</p>
+    <h2>New company</h2><p className="muted">Enter a company name to get started.</p>
     <div className="form-grid">
-      <label>Company name <input name="name" required maxLength={500} autoFocus placeholder="e.g. Costco" /></label>
-      <label>Website <input name="website" placeholder="company.com" /></label>
-      <label>Contact name <input name="contact" maxLength={200} /></label>
-      <label>Contact role <input name="role" maxLength={200} /></label>
-      <label>Default assignee <select name="owner"><option value="">Unassigned</option>{consultants.map((name) => <option key={name}>{name}</option>)}</select></label>
-      <label className="wide">Warm connection details <textarea name="connection" rows={3} maxLength={1500} placeholder="Describe the relationship and the wording you have permission to use." /></label>
-      <label className="check wide"><input type="checkbox" name="permission" /> Permission to use these details in research and mention the connection in drafts</label>
+      <label className="wide">Company name <input name="name" required maxLength={500} autoFocus placeholder="e.g. Costco" /></label>
+      <details className="wide">
+        <summary>Optional details</summary>
+        <div className="form-grid">
+          <label>Contact name <input name="contact" maxLength={200} /></label>
+          <label>Contact role <input name="role" maxLength={200} /></label>
+          <label className="wide">Warm connection details <textarea name="connection" rows={3} maxLength={1500} placeholder="Describe the relationship and the wording you have permission to use." /></label>
+          <label className="check wide"><input type="checkbox" name="permission" /> Permission to use these details in research and mention the connection in drafts</label>
+        </div>
+      </details>
     </div>
     <div className="actions"><button type="submit" className="primary" disabled={busy}>Save company</button><button type="button" onClick={cancel}>Cancel</button></div>
   </form>;
@@ -216,15 +218,28 @@ function CompanyPanel({ company: c, estimate, act, busy, pollDelayed, setNotice,
   const drafts = [...c.opportunities].sort((a, b) => rankFor(a) - rankFor(b));
   const [researchOpen, setResearchOpen] = useState(run?.status === "Awaiting import");
   const [compareOpen, setCompareOpen] = useState(false);
+  const comparisonHeading = useRef<HTMLHeadingElement>(null);
+
+  useEffect(() => {
+    if (!compareOpen) return;
+    const heading = comparisonHeading.current;
+    heading?.focus({ preventScroll: true });
+    heading?.scrollIntoView({
+      block: "start",
+      behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth",
+    });
+  }, [compareOpen]);
   const [prompt, setPrompt] = useState("");
   const [raw, setRaw] = useState("");
   const [approvedCost, setApprovedCost] = useState(false);
+  const [identityHint, setIdentityHint] = useState("");
+  const needsClarification = run?.status === "Needs clarification";
 
   const start = async (action: "manual" | "clay") => {
-    if (action === "clay" && !approvedCost) return;
+    if (action === "clay" && (!approvedCost || (needsClarification && !identityHint.trim()))) return;
     if (run && ["Processing", "Awaiting import", "Submission unconfirmed", "Submitting"].includes(run.status) &&
       !window.confirm("Start a new run? The outstanding run will no longer update this company. A previous Clay submission may still consume credits.")) return;
-    const response = await act({ action, companyId: c.id, replaces: c.latestRunId, estimate });
+    const response = await act({ action, companyId: c.id, replaces: c.latestRunId, estimate, identityHint });
     if (response) { setPrompt(response.prompt ?? ""); setRaw(""); setApprovedCost(false); }
   };
 
@@ -241,7 +256,7 @@ function CompanyPanel({ company: c, estimate, act, busy, pollDelayed, setNotice,
   return <div className="company-body">
     <div className="panel">
       <div className="section-heading"><div><h2>{c.name}</h2>
-        <p className="muted">{[c.owner && `Owner: ${c.owner}`, c.contact, c.role].filter(Boolean).join(" · ") || "Company profile"}</p></div>
+        <p className="muted">{[c.owner && `Default assignee: ${c.owner}`, c.contact, c.role].filter(Boolean).join(" · ") || "Company profile"}</p></div>
         <div className="actions">
           <div className="research-status" role="status">
             {clayRunning ? <Pill>Clay research in progress</Pill>
@@ -260,7 +275,7 @@ function CompanyPanel({ company: c, estimate, act, busy, pollDelayed, setNotice,
     </div>
     <section className="panel" id="opportunity-report">
       <div className="section-heading"><h2>Drafts by team</h2>
-        {opportunities.length > 0 && <button className="text-button" aria-expanded={compareOpen}
+        {opportunities.length > 0 && <button className="text-button" aria-expanded={compareOpen} aria-controls={compareOpen ? "opportunity-comparison" : undefined}
           onClick={() => setCompareOpen(!compareOpen)}>{compareOpen ? "Hide comparison" : "Compare opportunities"}</button>}
       </div>
       {drafts.length ? <ul className="draft-list">{drafts.map((row) => <li key={row.id}>
@@ -272,8 +287,8 @@ function CompanyPanel({ company: c, estimate, act, busy, pollDelayed, setNotice,
         <button className="primary" onClick={() => openDraft(row.id)}>Review draft</button>
       </li>)}</ul> : <p className="table-empty muted">Drafts appear here after research is complete.</p>}
     </section>
-    {compareOpen && results && <section>
-      <div className="section-heading comparison"><div><h2>Opportunity comparison</h2><p className="muted">{results.source} · {date(results.createdAt)}{results.id !== c.latestRunId && " · Previous results"}</p></div>
+    {compareOpen && results && <section id="opportunity-comparison" aria-labelledby="opportunity-comparison-heading">
+      <div className="section-heading comparison"><div><h2 id="opportunity-comparison-heading" ref={comparisonHeading} tabIndex={-1}>Opportunity comparison</h2><p className="muted">{results.source} · {date(results.createdAt)}{results.id !== c.latestRunId && " · Previous results"}</p></div>
         {c.firstTeam && <button disabled={busy} onClick={() => void act({ action:"recommend", companyId:c.id, resultsId:results.id, team:null })}>Restore research ranking</button>}</div>
       <div className="cards">{opportunities.map((o) => {
         const row = c.opportunities.find((r) => r.teamKey === normalize(o.team));
@@ -300,8 +315,11 @@ function CompanyPanel({ company: c, estimate, act, busy, pollDelayed, setNotice,
           <button disabled={busy} onClick={() => void start("manual")}>{results ? "New manual research run" : "Prepare manual import"}</button>
         </div>
         {estimate && <div className="clay-controls">
+          {(needsClarification || run?.status === "Failed") && <label>Company identifier
+            <input maxLength={250} value={identityHint} onChange={(e) => setIdentityHint(e.target.value)} placeholder="e.g. grocery retailer headquartered in Washington" />
+          </label>}
           <label className="check"><input type="checkbox" checked={approvedCost} onChange={(e) => setApprovedCost(e.target.checked)} /> I approve the estimated cost for one run · {estimate}</label>
-          <button className="primary" disabled={busy || !approvedCost} onClick={() => void start("clay")}>Submit to Clay</button>
+          <button className="primary" disabled={busy || !approvedCost || (needsClarification && !identityHint.trim())} onClick={() => void start("clay")}>Submit to Clay</button>
         </div>}
         {!estimate && <p className="muted">Use the prepared prompt in a web research tool, then paste its JSON. Imported evidence needs human review.</p>}
         {run?.status === "Awaiting import" && <form onSubmit={importResult} className="import-form">

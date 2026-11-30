@@ -1,14 +1,14 @@
 import consultants from "../../../config/consultants.json";
 import { z } from "zod";
 import { db } from "../../../lib/db";
-import { intakeSchema, normalize, resultSchema } from "../../../lib/schema";
+import { identityHintSchema, intakeSchema, normalize, researchInputSchema, resultSchema } from "../../../lib/schema";
 import { researchPrompt } from "../../../lib/prompt";
 import { acceptResult, readWorkspace, saveCompany, startRun, updateOpportunity, WorkspaceError } from "../../../lib/workspace";
 import { pollClay, submitClay } from "../../../lib/clay";
 
 export const runtime = "nodejs";
 const id = z.string().min(1).max(80);
-const runBase = { companyId: id, replaces: id.nullable() };
+const runBase = { companyId: id, replaces: id.nullable(), identityHint: identityHintSchema };
 const requestSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("company"), input: intakeSchema }),
   z.object({ action: z.literal("manual"), ...runBase }),
@@ -43,16 +43,16 @@ export async function POST(request: Request) {
     switch (command.action) {
       case "company": extra = await saveCompany(command.input); break;
       case "manual": {
-        const run = await startRun(command.companyId, "Manual import", command.replaces);
-        extra = { runId: run.id, prompt: researchPrompt(intakeSchema.parse(run.input)) };
+        const run = await startRun(command.companyId, "Manual import", command.replaces, command.identityHint);
+        extra = { runId: run.id, prompt: researchPrompt(researchInputSchema.parse(run.input)) };
         break;
       }
-      case "clay": await submitClay(command.companyId, command.replaces, command.estimate); break;
+      case "clay": await submitClay(command.companyId, command.replaces, command.estimate, command.identityHint); break;
       case "poll": await pollClay(command.runId); break;
       case "prompt": {
         const run = await db.researchRun.findUnique({ where: { id: command.runId } });
         if (!run || run.source !== "Manual import") throw new WorkspaceError("Choose a manual import run.");
-        extra = { runId: run.id, prompt: researchPrompt(intakeSchema.parse(run.input)) };
+        extra = { runId: run.id, prompt: researchPrompt(researchInputSchema.parse(run.input)) };
         break;
       }
       case "import": {

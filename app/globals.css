@@ -69,7 +69,7 @@ code { font-size: .8em; overflow-wrap: anywhere; }
 .company-body { display: grid; gap: 14px; min-width: 0; }
 .research { display: grid; gap: 8px; border-top: 1px solid var(--line); padding: 13px 18px 16px; }
 .research-status { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
-#opportunity-report { scroll-margin-top: 16px; }
+#opportunity-comparison-heading { scroll-margin-top: 16px; }
 .connection { padding: 0 18px 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .clay-controls,.import-form { display: grid; gap: 8px; padding: 12px; background: #f6f9fe; border: 1px solid var(--line); border-radius: 9px; justify-items: start; }
 .import-form label,.import-form details { width: 100%; }

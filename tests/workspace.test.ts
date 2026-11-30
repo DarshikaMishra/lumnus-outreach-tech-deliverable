@@ -83,3 +83,29 @@ test("Clay's malformed closing delimiter can be repaired without changing result
   assert.deepEqual(decodeClayResult(json.replace(/\]\}$/, "}}").slice(0, -1)), {value:result,repaired:true});
   assert.deepEqual(decodeClayResult('{"opportunities":[broken}}}'), {value:undefined,repaired:false});
 });
+
+test("assignments balance by company and backfill preserves manual assignments", async () => {
+  const { saveCompany, startRun, acceptResult, assignExistingCompanies } = await workspace;
+  const { db } = await database;
+  const first = await db.company.findUniqueOrThrow({ where: { nameKey: "fixture company" } });
+  assert.equal(first.owner, "Consultant 1");
+  const second = await saveCompany(intakeSchema.parse({ name: "Second fixture" }));
+  const run = await startRun(second.id, "Manual import", null, "Retailer in Washington");
+  assert.ok(researchPrompt(run.input as Parameters<typeof researchPrompt>[0]).includes("Retailer in Washington"));
+  await acceptResult(run.id, fixture());
+  const rows = await db.opportunity.findMany({ where: { companyId: second.id } });
+  assert.deepEqual(rows.map((row) => row.owner), Array(3).fill("Consultant 2"));
+  await db.opportunity.update({ where: { id: rows[0].id }, data: { owner: "Consultant 3" } });
+  const rerun = await startRun(second.id, "Manual import", run.id);
+  await acceptResult(rerun.id, fixture());
+  assert.equal((await db.opportunity.findUniqueOrThrow({ where: { id: rows[0].id } })).owner, "Consultant 3");
+
+  await db.$transaction([
+    db.company.update({ where: { id: first.id }, data: { owner: "" } }),
+    db.opportunity.updateMany({ where: { companyId: first.id }, data: { owner: "" } }),
+  ]);
+  assert.deepEqual(await assignExistingCompanies(), { companies: 1, drafts: 3 });
+  assert.equal((await db.company.findUniqueOrThrow({ where: { id: first.id } })).owner, "Consultant 1");
+  assert.deepEqual(await assignExistingCompanies(), { companies: 0, drafts: 0 });
+  assert.equal((await db.opportunity.findUniqueOrThrow({ where: { id: rows[0].id } })).owner, "Consultant 3");
+});
