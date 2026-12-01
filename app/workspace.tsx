@@ -384,7 +384,7 @@ function AssignmentTracker({ rows, act, busy, notify, open }: {
   const [selected, setSelected] = useState<string[]>([]);
   const [bulkOwner, setBulkOwner] = useState<string | null>(null);
   const filtered = rows.filter(({ company, row }) =>
-    (scope !== "My work" || row.owner === consultant) &&
+    (scope !== "By consultant" || row.owner === consultant) &&
     (scope !== "Unassigned" || !row.owner) &&
     (!status || row.status === status) &&
     [company.name, row.details.team, row.contact, row.owner].join(" ").toLowerCase().includes(query.trim().toLowerCase()));
@@ -400,12 +400,12 @@ function AssignmentTracker({ rows, act, busy, notify, open }: {
   return <section className="panel">
     <div className="section-heading tracker-header">
       <div className="filter-tabs" aria-label="Assignment filters">
-        {["All outreach", "My work", "Unassigned"].map((tab) => <button key={tab} aria-pressed={scope === tab} onClick={() => {
+        {["All outreach", "By consultant", "Unassigned"].map((tab) => <button key={tab} aria-pressed={scope === tab} onClick={() => {
           setScope(tab); setSelected([]);
         }}>{tab}</button>)}
       </div>
       <div className="actions">
-        {scope === "My work" && <select aria-label="View work as consultant" value={consultant} onChange={(e) => {
+        {scope === "By consultant" && <select aria-label="Filter by consultant" value={consultant} onChange={(e) => {
           setConsultant(e.target.value); setSelected([]);
         }}>{consultants.map((name) => <option key={name}>{name}</option>)}</select>}
         <input aria-label="Search outreach" placeholder="Search outreach" value={query} onChange={(e) => { setQuery(e.target.value); setSelected([]); }} />
